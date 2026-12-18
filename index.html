@@ -838,7 +838,7 @@ details.isec.plain>.ibody{padding:0}
     <div class="meta" id="invNet" data-iv="net" style="margin:-4px 2px 12px"></div>
     <div class="panel" data-iv="alloc" style="margin-bottom:12px">
       <h2>💼 Investments <span style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn sm" onclick="exportInv()">Export</button><button class="btn sm primary" onclick="invForm()">+ Add</button></span></h2>
-      <div class="acts" id="priceAct" style="justify-content:flex-end;margin:-4px 0 8px"><button class="btn sm" onclick="invBulk()">Update prices</button></div>
+      <div class="acts" id="priceAct" style="justify-content:flex-end;margin:-4px 0 8px"><span class="meta" id="navStat" style="align-self:center;margin-right:auto"></span><button class="btn sm" id="navLink" onclick="linkFunds()" hidden>Link funds</button><button class="btn sm" id="navBtn" onclick="refreshNavs(true)">Refresh NAVs</button><button class="btn sm" onclick="invBulk()">Update prices</button></div>
       <div id="invAlerts"></div>
       <div id="invAlloc"></div>
     </div>
@@ -921,7 +921,7 @@ details.isec.plain>.ibody{padding:0}
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script>
-const APP='1.1.15',SCHEMA=20;
+const APP='1.1.16',SCHEMA=20;
 const KEY='balance_after_dues_v7', PREV=['balance_after_dues_v5','balance_after_dues_v3'], OLD='balance_after_dues_v2';
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -2106,7 +2106,7 @@ function holdCard({h,c}){
 }
 function renderInvest(){
   const T=invTotals(),L=T.list,live=L.filter(x=>!x.c.closed);
-  $('priceAct').hidden=!S.invs.length;
+  $('priceAct').hidden=!S.invs.length;navUI();
   $('invKpis').innerHTML=[[inr(T.value),'Current value','#8b5cf6'],[inr(T.cost),'Invested','#3b82f6'],[`<em class="${upDn(T.gain)}">${sgn(T.gain)}</em>`,'Gain'+(T.cost>0?' · '+pctS(T.pct):''),'#10b981'],
     [T.xirr==null?'—':(T.xirr*100).toFixed(1)+'%','Return a year','#f59e0b'],[inr(T.inc),'Income received','#06b6d4'],[`<em class="${upDn(T.real)}">${sgn(T.real)}</em>`,'Realized gain','#ec4899']]
     .map(([v,l,c])=>`<div class="skpi" style="--c:${c}"><b>${v}</b><span>${l}</span></div>`).join('');
@@ -2207,6 +2207,7 @@ function invForm(h,cls0){
   ask(edit?'Edit '+h.name:'Add investment',`<div data-new><label>Type</label><select id="iCls">${opts(Object.entries(INV).map(([k,c])=>[k,c.icon+' '+c.label]),v.cls)}</select></div>
   <label>Category</label><select id="iKind"></select>
   <label>Name</label><input id="iName" value="${esc(v.name)}" placeholder="e.g. Parag Parikh Flexi Cap, HDFC Bank, SBI FD">
+  <div id="fsBox" data-new hidden><label>Find the fund (turns on daily NAV)</label><div class="acts" style="gap:6px"><input id="fsQ" placeholder="e.g. Parag Parikh Flexi Cap" style="flex:1"><button type="button" class="btn sm" id="fsGo">Search</button></div><select id="fsSel" hidden></select><div class="hint" id="fsHint">Pick your fund and its NAV updates itself every day. Skip this to enter prices by hand.</div></div>
   <div data-m="units"${N}><label id="lUnits">Units you hold</label><input id="iUnits" inputmode="decimal"></div>
   <div data-m="units value fd"${N}><label id="lAmt">Amount invested (₹)</label><input id="iAmtI" inputmode="decimal" data-amt></div>
   <div data-m="units"${N}><label id="lPx">Current price per unit (₹, optional)</label><input id="iPx" inputmode="decimal"><div class="hint">Leave empty to use what you paid per unit.</div></div>
@@ -2235,7 +2236,7 @@ function invForm(h,cls0){
       toast('Saved');return;
     }
     if(!date||date>iso())return'Pick today or an earlier date.';
-    const n={id:uid(),cls,kind,name,note};let from=null,amt=0;
+    const n={id:uid(),cls,kind,name,note};{const fs=$('fsSel');if(fs&&!fs.hidden&&fs.value)n.amfi=fs.value}let from=null,amt=0;
     if(m!=='rd'){from=acct($('iFrom').value);amt=num($('iAmtI').value);if(!amt)return'Enter the amount invested.'}
     if(from&&amt>from.balance)return`${from.name} has only ${inr(from.balance)}.`;
     const base={type:from?'buy':'open',amount:amt,date,acct:from?from.id:''};
@@ -2267,8 +2268,9 @@ function invForm(h,cls0){
     document.querySelectorAll('#dBody [data-m]').forEach(e=>e.hidden=!e.dataset.m.split(' ').includes(m)||(edit&&e.hasAttribute('data-new')));
     document.querySelectorAll('#dBody [data-new]:not([data-m])').forEach(e=>e.hidden=edit);
     $('lUnits').textContent=`${cap(c.unit||'units')} you hold`;$('lPx').textContent=`Current ${c.pu||'price'} (₹, optional)`;
-    $('lAmt').textContent=m==='fd'?'Deposit amount (₹)':'Amount invested (₹)';$('lDate').textContent=m==='fd'||m==='rd'?'Start date':'Date bought';};
-  fillKinds();$('iCls').onchange=()=>{fillKinds();sync()};$('iKind').onchange=sync;sync();
+    $('lAmt').textContent=m==='fd'?'Deposit amount (₹)':'Amount invested (₹)';$('lDate').textContent=m==='fd'||m==='rd'?'Start date':'Date bought';
+    const fs=$('fsBox');if(fs)fs.hidden=edit||!(($('iCls').value==='mf')||($('iCls').value==='gold'&&/fund/i.test($('iKind').value)));};
+  fillKinds();$('iCls').onchange=()=>{fillKinds();sync()};$('iKind').onchange=sync;sync();fundSearchWire();
 }
 function invBuy(h){
   const m=imode(h),k=INV[h.cls]||INV.other;
@@ -2746,11 +2748,122 @@ setTheme(store.get('theme')||'light');
   let openSt={};try{openSt=JSON.parse(store.get('fintex_open'))||{}}catch{}
   document.querySelectorAll('details[data-keep]').forEach(d=>{if(openSt[d.id]===false)d.open=false;d.addEventListener('toggle',()=>{openSt[d.id]=d.open;store.set('fintex_open',JSON.stringify(openSt))})});
 }
+
+/* ===== 1.1.16: daily NAV for mutual funds (mfapi.in, AMFI data) =====
+   Each fund keeps its AMFI scheme code in h.amfi. Refresh runs when the app opens (at most every 6 hours), from the button, and
+   while the app stays open. If the network fails, the old prices stay. A fund with h.calib has estimated units: on its first
+   refresh the units are worked out from the value it had at import, then h.calib is removed. */
+const MFAPI='https://api.mfapi.in/mf';
+const isFund=h=>h.cls==='mf'||(h.cls==='gold'&&/fund/i.test(h.kind||''));
+const navDate=s=>{const[d,m,y]=String(s).split('-');return `${y}-${m}-${d}`};
+async function mfGet(path){const r=await fetch(MFAPI+path,{cache:'no-store'});if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}
+const squash=s=>String(s).toLowerCase().replace(/[^a-z0-9]/g,'');
+const FSKIP=['direct','growth','plan','regular','option','fund','external','the','and','sip'];
+const fundTokens=s=>String(s).toLowerCase().replace(/&/g,' ').split(/[^a-z0-9]+/).filter(t=>t&&!FSKIP.includes(t));
+function schemeScore(name,s){
+  const c=squash(s.schemeName),tk=fundTokens(name);let sc=tk.filter(t=>c.includes(t)).length*2;
+  sc+=/direct/i.test(name)===/direct/i.test(s.schemeName)?3:-4;
+  if(/growth/i.test(s.schemeName))sc+=2;
+  if(/idcw|dividend|bonus|payout|reinvest|segregated/i.test(s.schemeName))sc-=6;
+  return sc;
+}
+async function findSchemes(name,query){ // widest phrase first, then fewer words, until something comes back
+  const tk=fundTokens(query||name);let r=[];
+  for(let n=tk.length;n>=2;n--){r=await mfGet('/search?q='+encodeURIComponent(tk.slice(0,n).join(' ')));if(Array.isArray(r)&&r.length)break;r=[]}
+  return r.map(s=>({...s,sc:schemeScore(name,s)})).sort((a,b)=>b.sc-a.sc).slice(0,8);
+}
+function fillSchemeSelect(sel,list,need){
+  sel.innerHTML=`<option value="">${list.length?'Skip / choose below':'No match, try other words'}</option>`+list.map(s=>`<option value="${s.schemeCode}">${esc(s.schemeName)}</option>`).join('');
+  if(list.length&&list[0].sc>=need)sel.value=String(list[0].schemeCode);
+}
+function fundSearchWire(){
+  const go=$('fsGo');if(!go)return;
+  const run=async()=>{
+    const q=$('fsQ').value.trim()||$('iName').value.trim();if(!q)return;
+    if(!navigator.onLine){$('fsHint').textContent='You are offline. Add the fund now and link it later.';return}
+    $('fsHint').textContent='Searching…';
+    try{
+      const l=await findSchemes(q,q),sel=$('fsSel');if(!sel)return;
+      fillSchemeSelect(sel,l,99);sel.hidden=false;
+      $('fsHint').textContent=l.length?'Choose your fund from the list. The Direct / Regular and Growth words matter.':'Nothing found. Try fewer words.';
+    }catch{$('fsHint').textContent='Could not reach the fund service. Try again, or enter prices by hand.'}
+  };
+  go.onclick=run;
+  $('fsSel').onchange=async()=>{
+    const sel=$('fsSel');if(!sel.value)return;
+    if(!$('iName').value.trim())$('iName').value=sel.options[sel.selectedIndex].text.replace(/\s*-\s*/g,' ').replace(/\s+/g,' ').trim();
+    try{const j=await mfGet('/'+sel.value+'/latest'),n=j.data&&j.data[0];
+      if(n&&$('iPx')&&!$('iPx').value){$('iPx').value=n.nav;$('fsHint').textContent='Latest NAV '+n.nav+' ('+n.date+') filled in. Enter the units you hold.'}}catch{}
+  };
+}
+function linkFunds(){
+  const xs=S.invs.filter(h=>isFund(h)&&!h.amfi);
+  if(!xs.length)return toast('All your funds are already linked');
+  if(!navigator.onLine)return toast('Connect to the internet to link funds');
+  ask('Link funds for daily NAV',`<div class="hint" style="margin-top:0">Check each match, change it if it is wrong, then Save. Leave “Skip” to keep a fund manual.</div>`+
+    xs.map(h=>`<label>${esc(h.name)}</label><select data-lk="${h.id}"><option value="">Searching…</option></select><div class="acts" style="gap:6px;margin-top:6px"><input data-lq="${h.id}" value="${esc(h.name)}" style="flex:1"><button type="button" class="btn sm" data-ls="${h.id}">Search</button></div>`).join(''),'Save links',()=>{
+    let n=0;
+    xs.forEach(h=>{const s=document.querySelector(`[data-lk="${h.id}"]`);if(s&&s.value){h.amfi=s.value;n++}});
+    if(n)setTimeout(()=>refreshNavs(true),300);
+    else toast('No funds linked');
+  });
+  const one=async h=>{
+    const sel=document.querySelector(`[data-lk="${h.id}"]`);if(!sel)return;
+    const q=document.querySelector(`[data-lq="${h.id}"]`).value.trim()||h.name;
+    sel.innerHTML='<option value="">Searching…</option>';
+    try{fillSchemeSelect(sel,await findSchemes(h.name,q),Math.max(6,fundTokens(h.name).length*2))}
+    catch{sel.innerHTML='<option value="">Could not reach the fund service</option>'}
+  };
+  $('dBody').onclick=e=>{const b=e.target.closest('[data-ls]');if(b){e.preventDefault();one(S.invs.find(x=>x.id===b.dataset.ls))}};
+  (async()=>{for(const h of xs){if(!$('dlg').open)return;await one(h)}})();
+}
+let navBusy=false,navTry=0;
+async function refreshNavs(manual){
+  if(navBusy)return;
+  const fs=S.invs.filter(h=>isFund(h)&&!invCalc(h).closed),xs=fs.filter(h=>h.amfi);
+  if(!xs.length){if(manual)fs.length?linkFunds():toast('Add a mutual fund first');return}
+  if(!navigator.onLine){if(manual)toast('You are offline. NAVs refresh the next time you open the app');return}
+  navBusy=true;$('navStat').textContent='Refreshing NAVs…';
+  let ok=0,fail=0,cal=0,latest='';
+  for(const h of xs){
+    try{
+      const j=await mfGet('/'+h.amfi+(h.calib?'':'/latest')),rows=(j.data||[]).filter(r=>r&&parseFloat(r.nav)>0);
+      if(!rows.length)throw new Error('empty');
+      const nav=parseFloat(rows[0].nav),d=navDate(rows[0].date);
+      if(h.calib){
+        const ref=rows.find(r=>navDate(r.date)<h.calib.date),t=S.itx.find(x=>x.invId===h.id&&x.type==='open');
+        if(!ref||!t)throw new Error('no reference NAV');
+        const u=r4(h.calib.value/parseFloat(ref.nav));if(!(u>0))throw new Error('units');
+        t.units=u;t.price=t.amount/u;delete h.calib;cal++;
+      }
+      h.price=nav;h.priceDate=d;ok++;if(d>latest)latest=d;
+    }catch{fail++}
+  }
+  navBusy=false;
+  if(ok){store.set('fintex_nav_ts',String(Date.now()));commit()}else navUI();
+  if(manual||fail)toast(ok?`NAV updated for ${ok} fund${ok>1?'s':''}${latest?' · as of '+nice(latest):''}${cal?` · units worked out for ${cal}`:''}${fail?` · ${fail} failed`:''}`:'Could not refresh NAVs. Check your internet and try again');
+}
+function navUI(){
+  const b=$('navBtn');if(!b)return;
+  const fs=S.invs.filter(isFund),unl=fs.filter(h=>!h.amfi).length;
+  b.hidden=!fs.length;$('navLink').hidden=!unl;$('navLink').textContent=`Link ${unl} fund${unl>1?'s':''}`;
+  const ds=fs.filter(h=>h.amfi&&h.priceDate).map(h=>h.priceDate).sort();
+  if(!navBusy)$('navStat').textContent=ds.length?'NAV as of '+nice(ds.at(-1)):'';
+}
+function autoNav(){
+  if(navBusy||!navigator.onLine||!S.invs.some(h=>isFund(h)&&h.amfi))return;
+  const now=Date.now();if(now-(+store.get('fintex_nav_ts')||0)<6*36e5||now-navTry<30*6e4)return;
+  navTry=now;refreshNavs(false);
+}
+setTimeout(()=>{ // first run: offer to link the funds that have no scheme code yet (once a day)
+  if(S.meta.setup&&navigator.onLine&&S.invs.some(h=>isFund(h)&&!h.amfi)&&store.get('fintex_link_day')!==iso()&&!$('dlg').open){store.set('fintex_link_day',iso());linkFunds()}
+  else autoNav();
+},1500);
 commit();
 if(!S.meta.setup)setTimeout(setupWizard,250);
 if(loadedKey===KEY+'_bak')toast('Your saved data could not be read, so the safety copy was restored.');
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)commit()});
-let lastDay=iso();setInterval(()=>{if(iso()!==lastDay){lastDay=iso();commit()}},60000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){commit();autoNav()}});
+let lastDay=iso();setInterval(()=>{if(iso()!==lastDay){lastDay=iso();commit()}autoNav()},60000);
 let lastW=chartW(),rz;addEventListener('resize',()=>{clearTimeout(rz);rz=setTimeout(()=>{const w=chartW();if(w!==lastW){lastW=w;renderInsights();renderIncome()}},150)});
 </script>
 <script>
