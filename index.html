@@ -644,7 +644,7 @@ header>div:last-child>.btn.primary{width:100%;padding:10px 14px;font-size:.9rem}
 #autos{max-height:min(440px,54dvh);overflow-y:auto;overscroll-behavior:auto;padding-right:2px}
 :root{--ic-mf:#2563eb;--ic-stock:#7c3aed;--ic-dep:#0e7490;--ic-gov:#047857;--ic-gold:#b45309;--ic-re:#65a30d;--ic-crypto:#c2410c;--ic-other:#475569}
 [data-theme=dark]{--ic-mf:#3b82f6;--ic-stock:#a78bfa;--ic-dep:#0ea5c6;--ic-gov:#059669;--ic-gold:#4f46e5;--ic-re:#4d7c0f;--ic-crypto:#6d28d9;--ic-other:#64748b}
-[data-theme=dark] #v-invest{--neg:#b4a5ff;--danger:#b4a5ff;--warn:#8fb4ff}
+[data-theme=dark] #v-invest{--neg:#ff5a5f;--danger:#ff6b70;--warn:#8fb4ff}
 [data-theme=dark] #invKpis .skpi:nth-child(4){--c:#60a5fa!important}
 [data-theme=dark] #invKpis .skpi:nth-child(6){--c:#84cc16!important}
 #v-invest>#invEmpty,#v-invest>.homeFoot{grid-column:1/-1}
@@ -737,6 +737,23 @@ details.isec.plain>.ibody{padding:0}
   #invLog{max-height:min(360px,40dvh)}
   .msl{max-height:34dvh}
 }
+/* 1.1.18: title bar stays put; Customise hub; losses are red in the dark theme everywhere */
+@media(max-width:1399px){
+  html{scroll-padding-top:84px}
+  header{position:sticky;top:0;z-index:25;margin:-18px -14px 14px;padding:calc(10px + env(safe-area-inset-top)) 14px 10px;background:color-mix(in srgb,var(--bg) 94%,transparent);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);border-bottom:1px solid var(--border)}
+}
+.hubH{font-size:.72rem;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);margin:16px 2px 7px}.hubH:first-of-type{margin-top:4px}
+.hubB{display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:11px 12px;margin:0 0 7px;border:1px solid var(--border);border-radius:13px;background:var(--soft);color:var(--text);cursor:pointer;font:inherit}
+.hubB:hover,.hubB:focus-visible{border-color:var(--primary)}
+.hubB i{font-style:normal;font-size:1.3rem;width:30px;text-align:center}
+.hubB span{flex:1;min-width:0}.hubB b{display:block;font-weight:600}.hubB small{display:block;color:var(--muted);font-size:.78rem;margin-top:2px}
+.hubB em{font-style:normal;color:var(--muted);font-size:.78rem;white-space:nowrap}
+.hubB.reset b{color:var(--danger)}
+[data-theme=dark]{--neg:#ff5a5f;--danger:#ff6b70}
+[data-theme=dark] .dn,[data-theme=dark] em.dn{color:#ff6b6b}
+[data-theme=dark] .up,[data-theme=dark] em.up{color:#3ddc97}
+[data-theme=dark] .hold .gpill.dn{background:rgba(255,90,95,.17);color:#ff7b7f}
+[data-theme=dark] .hold .gpill.up{background:rgba(61,220,151,.15);color:#4ae3a3}
 </style>
 </head>
 <body>
@@ -745,7 +762,7 @@ details.isec.plain>.ibody{padding:0}
     <div class="logo"><i>₹</i><div><h1>Fintex</h1><div class="sub" id="today"></div></div></div>
     <div style="display:flex;gap:8px">
       <button class="btn primary" onclick="spendForm()">+ Add spend</button>
-      <div class="menu"><button class="btn" id="menuBtn" aria-label="Menu">☰</button><div id="menu" hidden><button id="theme"></button><button onclick="homeForm()">🧩 Customise Home</button><button onclick="investForm()">🧩 Customise Invest</button><button onclick="tabsForm()">🧭 Customise tabs</button><button data-v="data">💾 Backup & restore</button></div></div>
+      <div class="menu"><button class="btn" id="menuBtn" aria-label="Menu">☰</button><div id="menu" hidden><button id="theme"></button><button onclick="customHub()">🧩 Customise</button><button data-v="data">💾 Backup & restore</button></div></div>
     </div>
   </header>
 
@@ -921,7 +938,7 @@ details.isec.plain>.ibody{padding:0}
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script>
-const APP='1.1.16',SCHEMA=20;
+const APP='1.1.18',SCHEMA=20;
 const KEY='balance_after_dues_v7', PREV=['balance_after_dues_v5','balance_after_dues_v3'], OLD='balance_after_dues_v2';
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -1026,6 +1043,19 @@ function invCfg(h){
   h=h||{};const f=(a,ids)=>Array.isArray(a)?a.filter(i=>ids.includes(i)):[],ids=INVS.map(m=>m[0]);
   return{order:[...new Set([...f(h.order,ids),...ids])],off:f(h.off,ids),types:[...new Set([...f(h.types,ITYPES),...ITYPES])],toff:f(h.toff,ITYPES)};
 }
+/* 1.1.18: Customise for every screen. Each screen lists its sections; each can be shown or hidden (Insights tabs can also be reordered). */
+const PAGES={
+  accounts:{label:'Accounts',icon:'💳',sel:1,blocks:[['bank','🏦 Bank accounts','Balances and actions','#accBankBox'],['cards','💳 Credit cards','Dues, limits and due dates','#accCardBox'],['cash','💵 Cash','Wallets and cash at home','#accCashBox'],['bankChart','🥧 Money by account','Pie chart','#accBankChartBox'],['cardChart','🥧 Dues by card','Pie chart','#accCardChartBox']]},
+  income:{label:'Income',icon:'💰',sel:1,blocks:[['kpis','📊 Summary tiles','This month, expected and received','#incKpis'],['sources','💰 Sources','Salary and other income you manage','#incSrcBox'],['received','🧾 Received','Every credit, with filters','#v-income>.logpanel'],['trend','📈 Last 6 months','Income trend chart','#incTrendBox'],['cat','🏷️ By category','Income by category chart','#incCatBox']]},
+  spends:{label:'Expense',icon:'🛒',sel:1,blocks:[['kpis','📊 Summary tiles','Month totals and averages','#spendKpis'],['budgets','🎯 Budgets','Monthly limits and what is left','#budgetBox'],['log','🛒 Spend log','Every spend, with search and filters','#spendLog'],['auto','🔁 Scheduled spends','Bills, EMIs and SIPs','#autoBox'],['catMonth','📊 This month by category','Category chart','#v-spends>div:last-child']]},
+  history:{label:'History',icon:'🔁',sel:1,blocks:[['kpis','📊 Summary tiles','Payments, transfers and refunds','#txKpis'],['list','🔁 Transactions','Payments, transfers and refunds list','#v-history>.logpanel']]},
+  insights:{label:'Insights',icon:'📈',order:1,blocks:[['overview','📊 Overview','Income, spends, savings and net worth'],['income','💰 Income','Income charts'],['spends','🛒 Expense','Spend charts and top spends'],['invest','💼 Invest','Investment charts'],['cards','💳 Cards','Card dues and limits'],['accounts','🏦 Accounts','Money by account'],['moves','🔁 Transfers','Transfers between accounts']]}
+};
+function pageCfg(t,x){
+  const P=PAGES[t],ids=P.blocks.map(b=>b[0]);x=x||{};
+  return{order:P.order?[...new Set([...(Array.isArray(x.order)?x.order.filter(i=>ids.includes(i)):[]),...ids])]:ids,off:Array.isArray(x.off)?x.off.filter(i=>ids.includes(i)):[]};
+}
+function pagesCfg(p){const o={};for(const t in PAGES)o[t]=pageCfg(t,p&&p[t]);return o}
 const HOME_OFF=['month','bankPie','cardPie'];
 function homeCfg(h){
   const ids=HOME.map(m=>m[0]);
@@ -1051,6 +1081,7 @@ function migrate(x){
   if(x)x.home=homeCfg(x.home);
   if(x)x.tabs=tabCfg(x.tabs);
   if(x)x.invLayout=invCfg(x.invLayout);
+  if(x)x.pages=pagesCfg(x.pages);
   if(x)x.meta=metaCfg(x.meta);
   if(x&&!Array.isArray(x.autos))x.autos=[];
   ['invs','itx','goals','budgets'].forEach(k=>{if(x&&!Array.isArray(x[k]))x[k]=[]});
@@ -1212,7 +1243,7 @@ function render(){
   }
   {const m=iso().slice(0,7),got=sum(received().filter(x=>x.date.startsWith(m)),x=>x.amount),sp=sum(S.spends.filter(x=>x.date.startsWith(m)),x=>x.amount);
    $('homeMonth').innerHTML='<div class="skpis k3">'+[[got,'Received','#10b981'],[sp,'Spent','#ef4444'],[got-sp,'Left over','#3b82f6']].map(([v,l,c])=>`<div class="skpi" style="--c:${c}"><b>${inr(Math.round(v))}</b><span>${l}</span></div>`).join('')+'</div>'}
-  applyHome();applyInvest();applyTabs();renderBudgets();renderNudge();
+  applyHome();applyInvest();applyTabs();applyPages();renderBudgets();renderNudge();
   if($('v-data').classList.contains('on'))renderDB();
 
   $('glance').innerHTML=K.length?K.map(([c,k])=>{const[t,l]=status(c,k);
@@ -1467,7 +1498,9 @@ function lines(L,series){
   const hw=(W-f.pl-f.pr)/n/2,hit=L.map((l,i)=>`<rect x="${X(i)-hw}" y="${f.pt}" width="${hw*2}" height="${H-f.pt-f.pb}" fill="transparent"><title>${esc(l)}\n${series.map(([nm,,v])=>nm+': '+inr(v[i])).join('\n')}</title></rect>`).join('');
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img">${f.grid}${body}${xl}${hit}</svg>${series.length>1?`<div class="cleg">${series.map(([nm,c])=>`<span><i style="background:${c}"></i>${esc(nm)}</span>`).join('')}</div>`:''}`;
 }
+function insTabs(){const c=pageCfg('insights',S.pages&&S.pages.insights),L=Object.fromEntries(PAGES.insights.blocks.map(b=>[b[0],b[1]])),v=c.order.filter(i=>!c.off.includes(i));return(v.length?v:['overview']).map(i=>[i,L[i]])}
 function renderInsights(){
+  if(!insTabs().some(x=>x[0]===iTab))iTab=insTabs()[0][0];
   const n=+$('iRange').value,cur=iso().slice(0,7),M=[...Array(n)].map((_,i)=>monthShift(cur,i-n+1)),L=M.map(m=>monthName(m,{month:'short',year:'2-digit'}));
   const inR=x=>M.includes(x.date.slice(0,7)),per=(a,f=x=>x.amount)=>M.map(m=>sum(a.filter(x=>x.date.startsWith(m)),f));
   const SpAll=S.spends.filter(inR),Sp=SpAll.filter(x=>!x.invId),Li=S.itx.filter(inR),In=received().filter(inR),Pay=S.payments.filter(inR),Tr=S.moves.filter(x=>x.type==='transfer'&&inR(x)),Rf=S.moves.filter(x=>x.type==='refund'&&inR(x));
@@ -1525,7 +1558,7 @@ function renderInsights(){
     bars('Transfers by month',per(Tr));bars('Cash withdrawals by month',per(atm));bars('Refunds and cashback by month',per(Rf));
     rank('Common routes',group(Tr,x=>x.from+' to '+x.to));rank('Refunds by sender',group(Rf,x=>x.from));
   }
-  $('iTabs').innerHTML=Object.entries({overview:'📊 Overview',income:'💰 Income',spends:'🛒 Expense',invest:'💼 Invest',cards:'💳 Cards',accounts:'🏦 Accounts',moves:'🔁 Transfers'}).map(([k,l])=>`<button data-itab="${k}" class="${k===iTab?'on':''}">${l}</button>`).join('');
+  $('iTabs').innerHTML=insTabs().map(([k,l])=>`<button data-itab="${k}" class="${k===iTab?'on':''}">${l}</button>`).join('');
   $('iKpis').innerHTML=K.map(([v,l],i)=>`<div class="skpi" style="--c:${PAL[i]};background:color-mix(in srgb,${PAL[i]} 13%,var(--card))"><b>${esc(String(v))}</b><span>${l}</span></div>`).join('');
   $('iBody').innerHTML=(iTab==='overview'?'<div class="note">ℹ️ <b>Saved</b> is income minus spends. Money you put into an investment through a SIP counts as saved, not spent. Card bills you pay are not counted again.</div>':'')+P.join('');later.forEach(f=>f());
 }
@@ -2749,6 +2782,53 @@ setTheme(store.get('theme')||'light');
   document.querySelectorAll('details[data-keep]').forEach(d=>{if(openSt[d.id]===false)d.open=false;d.addEventListener('toggle',()=>{openSt[d.id]=d.open;store.set('fintex_open',JSON.stringify(openSt))})});
 }
 
+/* ===== 1.1.18: Customise hub ===== */
+function applyPages(){
+  for(const t in PAGES){const P=PAGES[t];if(!P.sel)continue;const c=pageCfg(t,S.pages&&S.pages[t]);
+    P.blocks.forEach(b=>{const el=document.querySelector(b[3]);if(el)el.hidden=c.off.includes(b[0])})}
+}
+function pageForm(tab){
+  const P=PAGES[tab],c=pageCfg(tab,S.pages&&S.pages[tab]);let ord=[...c.order],off=new Set(c.off);
+  ask('Customise '+P.label,`<div class="hint">Tick what ${P.label} should show${P.order?' and use the arrows to set the order':''}. Hiding something does not delete its data.</div><div id="pgList"></div><button type="button" class="btn sm" data-preset style="margin-top:12px">Reset to default</button>`,'Save',()=>{
+    if(off.size>=ord.length)return 'Keep at least one section switched on.';
+    S.pages=Object.assign({},S.pages,{[tab]:{order:ord,off:[...off]}});toast(P.label+' updated');
+  });
+  const draw=()=>{$('pgList').innerHTML=ord.map((id,i)=>{const m=P.blocks.find(x=>x[0]===id);
+    return `<div class="hcRow"><label><input type="checkbox" data-pid="${id}" ${off.has(id)?'':'checked'}><span>${m[1]}<small>${m[2]}</small></span></label>${P.order?`<button type="button" data-pup="${i}" ${i?'':'disabled'} aria-label="Move up">↑</button><button type="button" data-pdn="${i}" ${i<ord.length-1?'':'disabled'} aria-label="Move down">↓</button>`:''}</div>`}).join('')};
+  const mv=(i,d)=>{const j=i+d;if(j<0||j>=ord.length)return;[ord[i],ord[j]]=[ord[j],ord[i]];draw()};
+  $('pgList').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.pup!==undefined)mv(+b.dataset.pup,-1);if(b.dataset.pdn!==undefined)mv(+b.dataset.pdn,1)};
+  $('pgList').onchange=e=>{const id=e.target.dataset.pid;if(id){e.target.checked?off.delete(id):off.add(id)}};
+  $('dBody').querySelector('[data-preset]').onclick=()=>{const d=pageCfg(tab);ord=d.order;off=new Set(d.off);draw()};
+  draw();
+}
+function customHub(){
+  const cnt=t=>{const c=pageCfg(t,S.pages&&S.pages[t]);return `${PAGES[t].blocks.length-c.off.length} of ${PAGES[t].blocks.length} shown`};
+  const hc=homeCfg(S.home),ic=invCfg(S.invLayout),tc=tabCfg(S.tabs);
+  const row=(go,icon,name,sub,n,cls)=>`<button type="button" class="hubB ${cls||''}" data-go="${go}"><i>${icon}</i><span><b>${name}</b><small>${sub}</small></span><em>${n}</em></button>`;
+  ask('Customise',`<div class="hubH">Screens</div>`+
+    row('home','🏠','Home','Summary, budgets, income, scheduled spends, accounts',`${HOME.length-hc.off.length} of ${HOME.length} shown`)+
+    row('accounts','💳','Accounts','Banks, credit cards, cash and charts',cnt('accounts'))+
+    row('income','💰','Income','Sources, received list and charts',cnt('income'))+
+    row('spends','🛒','Expense','Budgets, spend log, scheduled spends',cnt('spends'))+
+    row('invest','💼','Invest','Summary, allocation, holdings, goals, log',`${INVS.length-ic.off.length} of ${INVS.length} shown`)+
+    row('history','🔁','History','Payments, transfers and refunds',cnt('history'))+
+    row('insights','📈','Insights','Which chart groups appear, and their order',cnt('insights'))+
+    `<div class="hubH">Navigation</div>`+
+    row('tabs','🧭','Bottom tabs','Choose and order the tabs',`${TABS.length-tc.off.length+1} of ${TABS.length+1} shown`)+
+    `<div class="hubH">Reset</div>`+
+    row('reset','↺','Reset all layouts','Show everything the way it came, on every screen','','reset'),'Done',()=>{});
+  $('dlg').querySelector('.dact .btn:not(.primary)').textContent='Close';
+  $('dBody').onclick=e=>{const b=e.target.closest('[data-go]');if(!b)return;e.preventDefault();const g=b.dataset.go;$('dlg').close();
+    setTimeout(()=>{if(g==='home')homeForm();else if(g==='invest')investForm();else if(g==='tabs')tabsForm();else if(g==='reset')resetLayouts();else pageForm(g)},0)};
+}
+function resetLayouts(){
+  ask('Reset all layouts','<p class="note">Every screen goes back to its default sections and order, and all bottom tabs come back. Your data is not touched.</p>','Reset',()=>{
+    S.home=homeCfg();S.invLayout=invCfg();S.tabs=tabCfg();S.pages=pagesCfg();toast('Layouts reset');
+  });
+}
+Object.keys(PAGES).forEach(t=>{const v=$('v-'+t);if(!v||v.querySelector(':scope>.homeFoot'))return;
+  const f=document.createElement('div');f.className='homeFoot';f.innerHTML=`<button class="btn sm" onclick="pageForm('${t}')">🧩 Customise ${PAGES[t].label}</button>`;v.appendChild(f)});
+
 /* ===== 1.1.16: daily NAV for mutual funds (mfapi.in, AMFI data) =====
    Each fund keeps its AMFI scheme code in h.amfi. Refresh runs when the app opens (at most every 6 hours), from the button, and
    while the app stays open. If the network fails, the old prices stay. A fund with h.calib has estimated units: on its first
@@ -2756,7 +2836,8 @@ setTheme(store.get('theme')||'light');
 const MFAPI='https://api.mfapi.in/mf';
 const isFund=h=>h.cls==='mf'||(h.cls==='gold'&&/fund/i.test(h.kind||''));
 const navDate=s=>{const[d,m,y]=String(s).split('-');return `${y}-${m}-${d}`};
-async function mfGet(path){const r=await fetch(MFAPI+path,{cache:'no-store'});if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}
+async function mfGet(path){const ac=new AbortController(),tm=setTimeout(()=>ac.abort(),15000);
+  try{const r=await fetch(MFAPI+path,{cache:'no-store',signal:ac.signal});if(!r.ok)throw new Error('HTTP '+r.status);return await r.json()}finally{clearTimeout(tm)}}
 const squash=s=>String(s).toLowerCase().replace(/[^a-z0-9]/g,'');
 const FSKIP=['direct','growth','plan','regular','option','fund','external','the','and','sip'];
 const fundTokens=s=>String(s).toLowerCase().replace(/&/g,' ').split(/[^a-z0-9]+/).filter(t=>t&&!FSKIP.includes(t));
@@ -2817,6 +2898,8 @@ function linkFunds(){
   $('dBody').onclick=e=>{const b=e.target.closest('[data-ls]');if(b){e.preventDefault();one(S.invs.find(x=>x.id===b.dataset.ls))}};
   (async()=>{for(const h of xs){if(!$('dlg').open)return;await one(h)}})();
 }
+/* Funds imported from Groww had estimated units. This table repairs them once: units = value on that day / NAV the day before. [invested, value, date] */
+const GROWW_FIX={"UTI Large & Mid Cap Fund Plan Growth": [100327, 101968, "2026-12-19"], "UTI Value Fund Plan Growth": [100037, 100985, "2026-12-19"], "UTI Multi Asset Allocation Fund Plan Growth": [99912, 99313, "2026-12-19"], "HDFC Defence Fund Direct Growth": [12000, 12857, "2026-12-19"], "Parag Parikh Flexi Cap Fund Direct Growth": [11000, 11703, "2026-12-19"], "SBI PSU Direct Plan Growth": [10820, 10978, "2026-12-19"], "ICICI Prudential Infrastructure Direct Growth": [10884, 10834, "2026-12-19"], "UTI Nifty 500 Value 50 Index Fund Direct Growth": [10000, 9562, "2026-12-19"], "SBI Gold Direct Plan Growth": [11000, 9412, "2026-12-18"], "UTI Gold ETF FoF Direct Growth": [11000, 9389, "2026-12-18"], "Nippon India Silver ETF FoF Direct Growth": [10000, 6335, "2026-12-18"], "SBI Healthcare Opportunities Fund Direct Plan Growth": [5000, 6088, "2026-12-18"], "HDFC Silver ETF FoF Direct Growth": [1000, 475, "2026-12-18"]};
 let navBusy=false,navTry=0;
 async function refreshNavs(manual){
   if(navBusy)return;
@@ -2825,8 +2908,10 @@ async function refreshNavs(manual){
   if(!navigator.onLine){if(manual)toast('You are offline. NAVs refresh the next time you open the app');return}
   navBusy=true;$('navStat').textContent='Refreshing NAVs…';
   let ok=0,fail=0,cal=0,latest='';
-  for(const h of xs){
+  await Promise.all(xs.map(async h=>{
     try{
+      if(!h.calib&&GROWW_FIX[h.name]){const t=S.itx.find(x=>x.invId===h.id&&x.type==='open'),f=GROWW_FIX[h.name];
+        if(t&&/Imported from Groww/.test(t.note||'')&&Math.abs(t.units-t.amount)<1){t.amount=f[0];t.units=f[0];t.price=1;h.calib={value:f[1],date:f[2]}}}
       const j=await mfGet('/'+h.amfi+(h.calib?'':'/latest')),rows=(j.data||[]).filter(r=>r&&parseFloat(r.nav)>0);
       if(!rows.length)throw new Error('empty');
       const nav=parseFloat(rows[0].nav),d=navDate(rows[0].date);
@@ -2838,7 +2923,7 @@ async function refreshNavs(manual){
       }
       h.price=nav;h.priceDate=d;ok++;if(d>latest)latest=d;
     }catch{fail++}
-  }
+  }));
   navBusy=false;
   if(ok){store.set('fintex_nav_ts',String(Date.now()));commit()}else navUI();
   if(manual||fail)toast(ok?`NAV updated for ${ok} fund${ok>1?'s':''}${latest?' · as of '+nice(latest):''}${cal?` · units worked out for ${cal}`:''}${fail?` · ${fail} failed`:''}`:'Could not refresh NAVs. Check your internet and try again');
