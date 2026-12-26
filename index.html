@@ -1001,7 +1001,8 @@ dialog#ldlg{width:min(520px,calc(100% - 28px))}
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script>
-const APP='1.2.1',SCHEMA=21;
+const APP='1.2.2',SCHEMA=22;
+const INVCAT='Investment'; // internal marker only: investments are transfers, never spends
 const KEY='balance_after_dues_v7', PREV=['balance_after_dues_v5','balance_after_dues_v3'], OLD='balance_after_dues_v2';
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -1064,8 +1065,8 @@ function thinSnapshots(){
   keys.forEach(k=>{if(k<cut&&last[k.slice(0,7)]!==k){delete S.snapshots[k];n++}});
   return n;
 }
-const CATS=['Investment','EMI & Loans','Food & Dining','Groceries','Shopping','Transport & Fuel','Bills & Recharge','Rent','Health','Entertainment','Travel','Subscriptions','Education','Family','Other'];
-const canonCat=c=>{c=String(c).trim();return S.categories.find(x=>x.toLowerCase()===c.toLowerCase())||c}; // a typed name that differs only in case joins the existing category
+const CATS=['EMI & Loans','Food & Dining','Groceries','Shopping','Transport & Fuel','Bills & Recharge','Rent','Health','Entertainment','Travel','Subscriptions','Education','Family','Other'];
+const canonCat=c=>{c=String(c).trim();if(c.toLowerCase()===INVCAT.toLowerCase())c='Other';return S.categories.find(x=>x.toLowerCase()===c.toLowerCase())||c}; // a typed name that differs only in case joins the existing category
 const KINDS={fixed:'Fixed',variable:'Regular, amount varies',adhoc:'Irregular, set amount',irregular:'Irregular, amount varies',once:'One-time'};
 const ICATS=['Salary','Freelance','Bonus','Rent received','Interest','Dividend','Cashback','Gift','Sale','Other'];
 const EVERY={1:'monthly',3:'quarterly',6:'half-yearly',12:'yearly'};
@@ -1133,6 +1134,30 @@ function incDue(x,p){return iso(dayIn(+p.slice(0,4),+p.slice(5)-1,x.day||1))}
 function firstFuture(x){let p=incNext(x);for(let g=0;g<600&&incDue(x,p)<iso();g++)p=monthShift(p,x.every);return p}
 // Older data (v3/v4) kept cash as a plain label in `others`. Turn each into a cash source with a balance.
 // Spends logged back then stay as srcKind 'other': they never reduced a balance, so deleting them must not add money.
+/* Investments are account-to-account transfers, not spends. Converts any investment still in the spend log. Balances are not touched. */
+function investAsTransfer(x){
+  if(!x||!Array.isArray(x.spends))return;
+  const W=[...(x.banks||[]),...(x.cash||[])],isInv=p=>p.category===INVCAT||p.autoType==='sip'||!!p.invId;
+  if(!Array.isArray(x.moves))x.moves=[];
+  if(!Array.isArray(x.itx))x.itx=[];
+  x.spends.filter(isInv).forEach(p=>{
+    const w=W.find(v=>v.id===p.srcId),card=p.srcKind==='card';
+    let e=x.itx.find(t=>t.spendId===p.id),h=(x.invs||[]).find(v=>v.id===(e?e.invId:p.invId));
+    if(!e&&!h){ // a holding added by hand as "already owned", same day and amount: link the two
+      const m=x.itx.filter(t=>t.type==='open'&&!t.acct&&t.date===p.date&&t.amount===p.amount);
+      if(m.length===1){e=m[0];h=(x.invs||[]).find(v=>v.id===e.invId)}
+    }
+    if(e){delete e.spendId;if(p.autoId)e.autoId=p.autoId;if(!e.note)e.note=p.note;if(w)Object.assign(e,{type:'buy',acct:w.id})}
+    if(!e||!w){ // no holding, or paid by card: keep the transfer itself as the record
+      const mv={id:p.id,seq:p.seq,type:'transfer',invest:true,amount:p.amount,date:p.date,note:p.note||'',from:p.srcName,to:h?h.name:'Investment',
+        ...(w?{fromId:w.id}:{}),...(card?{fromCardId:p.srcId}:{}),...(h?{invId:h.id}:{}),...(p.autoId?{autoId:p.autoId}:{})};
+      x.moves.push(mv);if(e)e.moveId=mv.id;
+    }
+  });
+  x.spends=x.spends.filter(p=>!isInv(p));
+  if(Array.isArray(x.categories))x.categories=x.categories.filter(c=>c!==INVCAT);
+  if(Array.isArray(x.budgets))x.budgets=x.budgets.filter(b=>b.cat!==INVCAT);
+}
 function migrate(x){
   if(x&&!x.cash&&Array.isArray(x.others)){
     if(!x.others.every(n=>typeof n==='string'))throw new Error('bad sources');
@@ -1156,6 +1181,7 @@ function migrate(x){
   // Fixed income with a day set credits itself. Only periods that are still ahead are automatic, so nothing is back-filled.
   if(x&&x.incomes)x.incomes.forEach(i=>{if(!Array.isArray(i.skipped))i.skipped=[];if(typeof i.auto!=='boolean')i.auto=i.kind==='fixed'&&i.day>0&&i.amount>0&&!!i.toId;if(i.auto&&!/^\d{4}-\d\d$/.test(i.autoFrom))i.autoFrom=firstFuture(i)});
   if(x)x.moves.forEach(m=>{if(m.type==='income'){if(!KINDS[m.kind])m.kind=(x.incomes||[]).find(i=>i.id===m.incomeId)?.kind||'once';m.cat=cat(m)}});
+  investAsTransfer(x);
   return x;
 }
 let S,loadedKey='';
@@ -1211,7 +1237,7 @@ const ccActs=(c,k)=>`<div class="acts ccacts">
       <button class="btn sm" data-spend="${c.id}">+ Add spend</button>
     </div>`;
 function calc(c){
-  const o=c.opening,sp=S.spends.filter(x=>x.srcKind==='card'&&x.srcId===c.id&&x.seq>o.seq),
+  const o=c.opening,sp=[...S.spends.filter(x=>x.srcKind==='card'&&x.srcId===c.id),...S.moves.filter(m=>m.fromCardId===c.id)].filter(x=>x.seq>o.seq),
     pays=[...S.payments,...S.moves.filter(m=>m.type==='refund')].filter(p=>p.cardId===c.id&&p.seq>o.seq),paid=r2(sum(pays,p=>p.amount));
   const total=r2(o.billed+o.unbilled+sum(sp,x=>x.amount)-paid);
   if(!ready(c))return{total,over:0,billed:Math.max(total,0),unbilled:0,avail:0};
@@ -1403,6 +1429,7 @@ function renameCat(i,to){
   const from=S.categories[i];to=String(to).trim();
   if(!to)return'Enter a name.';
   if(to===from)return'';
+  if(to.toLowerCase()===INVCAT.toLowerCase())return'Investments are recorded as transfers, not as a spend category.';
   const j=S.categories.findIndex((c,k)=>k!==i&&c.toLowerCase()===to.toLowerCase()),target=j>=0?S.categories[j]:to;
   S.spends.forEach(x=>{if(x.category===from)x.category=target});
   S.autos.forEach(a=>{if(a.category===from)a.category=target});
@@ -1424,11 +1451,11 @@ function renameCatForm(i){
 }
 function manageCats(){$('catErr').textContent='';$('catdlg').showModal()}
 $('catForm').onsubmit=e=>{e.preventDefault();const n=$('catNew').value.trim();
-  $('catErr').textContent=!n?'Enter a name.':S.categories.some(x=>x.toLowerCase()===n.toLowerCase())?'That category already exists.':'';
+  $('catErr').textContent=!n?'Enter a name.':n.toLowerCase()===INVCAT.toLowerCase()?'Investments are recorded as transfers, not as a spend category.':S.categories.some(x=>x.toLowerCase()===n.toLowerCase())?'That category already exists.':'';
   if($('catErr').textContent)return;S.categories.push(n);$('catNew').value='';commit()};
 $('fSearch').oninput=()=>{spLimit=100;renderSpends()};
 
-const TX={card:'💳 Card payments',transfer:'🔁 Transfers',income:'💰 Income',refund:'↩️ Refunds & cashback',invest:'💼 Investments',loan:'📉 Loan prepayments'};
+const TX={card:'💳 Card payments',transfer:'🔁 Transfers',income:'💰 Income',refund:'↩️ Refunds & cashback',loan:'📉 Loan prepayments'};
 let txTab='';
 function allTx(){
   return [...S.payments.map(p=>({...p,type:'card',from:p.bankName,to:p.cardName,note:p.note||''})),...S.moves,...invTxRows(),...loanTxRows()]
@@ -1460,7 +1487,7 @@ function txForm(){
   <div data-for="income"><label>Received from</label><input id="iPayer" placeholder="e.g. Freelance, Interest, Gift"></div>
   <div data-for="refund"><label>Refund from</label><input id="iMerchant" placeholder="e.g. Amazon, SBI Cashback"></div>
   <div data-for="card"><label>To credit card</label><select id="iCard">${cards.map(c=>`<option value="${c.id}">${esc(c.name)} (outstanding ${inr(calc(c).total)})</option>`).join('')}</select></div>
-  <div data-for="transfer income refund"><label>To</label><select id="iTo">${opt(W)}<optgroup label="Credit cards" id="iToCards">${cards.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('')}</optgroup></select></div>
+  <div data-for="transfer income refund"><label>To</label><select id="iTo">${opt(W)}<optgroup label="Investments" id="iToInv">${S.invs.filter(h=>['units','value','rd'].includes(imode(h))&&!invCalc(h).closed).map(h=>`<option value="inv:${h.id}">${esc(h.name)}</option>`).join('')}<option value="inv:">Other investment (no holding)</option></optgroup><optgroup label="Credit cards" id="iToCards">${cards.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('')}</optgroup></select></div>
   <label>Amount (₹)</label><input id="iAmt" inputmode="decimal" data-amt>
   <label>Date</label><input id="iDate" type="date" value="${iso()}" max="${iso()}">
   <label>Note (optional)</label><input id="iNote">`,'Save transaction',()=>{
@@ -1468,6 +1495,7 @@ function txForm(){
     if(!a)return'Enter an amount above ₹0.';
     if(!date||date>iso())return'Pick today or an earlier date.';
     const from=W.find(w=>w.id===$('iFrom').value),to=W.find(w=>w.id===$('iTo').value),base={id:uid(),type,amount:a,date,note};
+    const invTo=type==='transfer'&&$('iTo').value.startsWith('inv:');
     if(type==='transfer'||type==='card'){
       if(!from)return'Pick the account the money comes from.';
       if(a>from.balance)return`${from.name} has only ${inr(from.balance)}.`;
@@ -1476,6 +1504,14 @@ function txForm(){
       const c=cards.find(c=>c.id===$('iCard').value);if(!c)return'Set up a credit card in Accounts first.';
       const k=calc(c);if(a>k.total)return`That is more than the ${inr(k.total)} outstanding on ${c.name}.`;
       S.payments.push({id:base.id,seq:++S.seq,cardId:c.id,cardName:c.name,bankId:from.id,bankName:from.name,amount:a,date,note,dueDate:k.dueNow?(k.over?k.overDue:k.due):''});
+      from.balance-=a;
+    }else if(invTo){
+      const h=invOf($('iTo').value.slice(4));
+      if(h){
+        if(imode(h)==='rd'&&S.itx.some(t=>t.invId===h.id&&(t.type==='buy'||t.type==='open')&&t.date.slice(0,7)===date.slice(0,7)))return'The installment for that month is already recorded.';
+        const u=imode(h)==='units'&&h.price>0;
+        addTx(h,{type:'buy',amount:a,date,acct:from.id,note,units:u?r4(a/h.price):0,price:u?h.price:0,est:u});
+      }else S.moves.push({...base,seq:++S.seq,invest:true,fromId:from.id,from:from.name,to:'Investment'});
       from.balance-=a;
     }else if(type==='transfer'){
       if(!to)return'Pick one of your bank or cash accounts to send to.';
@@ -1494,7 +1530,8 @@ function txForm(){
   const sync=()=>{const t=$('iType').value;
     document.querySelectorAll('#dBody [data-for]').forEach(e=>e.hidden=!e.dataset.for.split(' ').includes(t));
     const g=$('iToCards');g.hidden=g.disabled=t!=='refund';
-    if(t!=='refund'&&cards.some(c=>c.id===$('iTo').value))$('iTo').selectedIndex=0};
+    const v=$('iToInv');v.hidden=v.disabled=t!=='transfer';
+    if(t!=='refund'&&cards.some(c=>c.id===$('iTo').value)||t!=='transfer'&&$('iTo').value.startsWith('inv:'))$('iTo').selectedIndex=0};
   $('iType').onchange=()=>{if($('iType').value==='income'){$('dlg').close();receive()}else sync()};sync();
 }
 
@@ -1505,7 +1542,8 @@ function undoTx(id){
   const gone='An account or card in this transaction was removed, so it cannot be undone.';
   const W=wallets(),cardId=p?p.cardId:mv.cardId,c=cardId?S.cards.find(x=>x.id===cardId):null;
   if(cardId&&!c)return alert(gone);
-  if(c&&t.seq<=c.opening.seq)return alert('This was recorded before the card balances were last set by hand. Use Edit on the card to correct the balance.');
+  const fc=mv&&mv.fromCardId?S.cards.find(x=>x.id===mv.fromCardId):null;
+  if(c&&t.seq<=c.opening.seq||fc&&t.seq<=fc.opening.seq)return alert('This was recorded before the card balances were last set by hand. Use Edit on the card to correct the balance.');
   const fromId=p?p.bankId:mv.fromId,from=fromId?W.find(w=>w.id===fromId):null,to=mv&&mv.toId?W.find(w=>w.id===mv.toId):null;
   if((fromId&&!from)||(mv&&mv.toId&&!to))return alert(gone);
   if(to&&to.balance<t.amount)return alert(`${to.name} has only ${inr(to.balance)} now, so ${inr(t.amount)} cannot be taken back out. Correct its balance first.`);
@@ -1569,7 +1607,7 @@ function renderInsights(){
   if(!insTabs().some(x=>x[0]===iTab))iTab=insTabs()[0][0];
   const n=+$('iRange').value,cur=iso().slice(0,7),M=[...Array(n)].map((_,i)=>monthShift(cur,i-n+1)),L=M.map(m=>monthName(m,{month:'short',year:'2-digit'}));
   const inR=x=>M.includes(x.date.slice(0,7)),per=(a,f=x=>x.amount)=>M.map(m=>sum(a.filter(x=>x.date.startsWith(m)),f));
-  const SpAll=S.spends.filter(inR),Sp=SpAll.filter(x=>!x.invId),Li=S.itx.filter(inR),In=received().filter(inR),Pay=S.payments.filter(inR),Tr=S.moves.filter(x=>x.type==='transfer'&&inR(x)),Rf=S.moves.filter(x=>x.type==='refund'&&inR(x));
+  const SpAll=S.spends.filter(inR),Sp=SpAll.filter(x=>!x.invId),Li=S.itx.filter(inR),In=received().filter(inR),Pay=S.payments.filter(inR),Tr=allTx().filter(x=>x.type==='transfer'&&inR(x)),Inv=S.moves.filter(x=>x.invest&&inR(x)&&!S.itx.some(t=>t.moveId===x.id)),Rf=S.moves.filter(x=>x.type==='refund'&&inR(x));
   const tot=a=>sum(a,x=>x.amount),avg=v=>v/n,pct=(a,b)=>b?Math.round(a/b*100)+'%':'—',money=v=>inr(Math.round(v));
   const inc=per(In),sp=per(Sp),sav=inc.map((v,i)=>v-sp[i]);
   const snap=M.map(m=>{const k=Object.keys(S.snapshots).filter(d=>d.slice(0,7)<=m).sort().pop();return S.snapshots[k]||{bank:0,dues:0}});
@@ -1581,7 +1619,7 @@ function renderInsights(){
   const big=a=>[...a].sort((x,y)=>y.amount-x.amount).slice(0,5);
   let K=[];
   if(iTab==='overview'){
-    K=[[money(tot(In)),'Income'],[money(tot(Sp)),'Spends'],[money(tot(In)-tot(Sp)),'Saved'],[pct(tot(In)-tot(Sp),tot(In)),'Savings rate'],[money(snap.at(-1).bank-snap.at(-1).dues-(snap.at(-1).loans||0)),'Net position'],[money(sum(Li.filter(t=>t.type==='buy'),t=>t.amount+t.fees)),'Invested']];
+    K=[[money(tot(In)),'Income'],[money(tot(Sp)),'Spends'],[money(tot(In)-tot(Sp)),'Saved'],[pct(tot(In)-tot(Sp),tot(In)),'Savings rate'],[money(snap.at(-1).bank-snap.at(-1).dues-(snap.at(-1).loans||0)),'Net position'],[money(sum(Li.filter(t=>t.type==='buy'),t=>t.amount+t.fees)+sum(Inv.filter(x=>!x.toId),x=>x.amount)),'Invested']];
     card('Income vs spends',lines(L,[['Income','var(--pos)',inc],['Spends','var(--neg)',sp]]));
     card('Net position over time',lines(L,[['In hand','var(--s1)',snap.map(x=>x.bank)],['Card dues','var(--s4)',snap.map(x=>x.dues)],...(S.loans.length?[['Loans','var(--s2)',snap.map(x=>x.loans||0)]]:[]),['Net','var(--s7)',snap.map(x=>x.bank-x.dues-(x.loans||0))]]));
     card('Savings by month',lines(L,[['Saved','var(--s3)',sav]]));
@@ -1613,7 +1651,7 @@ function renderInsights(){
   }else if(iTab==='invest'){
     insightsInvest(M,L,inR,per,P,card,pie,bars,rank,tot,money,avg,pct,K);
   }else if(iTab==='accounts'){
-    const W=wallets(),all=sum(W,x=>x.balance),out=[...SpAll.filter(x=>x.srcKind!=='card').map(x=>[x.srcName,x.amount]),...Pay.map(x=>[x.bankName,x.amount]),...Li.filter(t=>t.type==='buy'&&t.acct&&acct(t.acct)).map(t=>[acct(t.acct).name,t.amount+t.fees])];
+    const W=wallets(),all=sum(W,x=>x.balance),out=[...SpAll.filter(x=>x.srcKind!=='card').map(x=>[x.srcName,x.amount]),...Pay.map(x=>[x.bankName,x.amount]),...Li.filter(t=>t.type==='buy'&&t.acct&&acct(t.acct)).map(t=>[acct(t.acct).name,t.amount+t.fees]),...Inv.filter(x=>x.fromId).map(x=>[x.from,x.amount])];
     K=[[money(all),'Total in hand'],[money(sum(S.banks,x=>x.balance)),'In banks'],[money(sum(S.cash,x=>x.balance)),'In cash'],[W.length,'Accounts'],[money(avg(sum(out,x=>x[1]))),'Monthly outflow'],[sum(out,x=>x[1])?(all/avg(sum(out,x=>x[1]))).toFixed(1):'—','Months of cover']];
     pie('Where your money is',W.map(x=>[x.name,x.balance]));
     card('Money in hand over time',lines(L,[['In hand','var(--s1)',snap.map(x=>x.bank)]]));
@@ -1637,7 +1675,7 @@ function renderInsights(){
   }
   $('iTabs').innerHTML=insTabs().map(([k,l])=>`<button data-itab="${k}" class="${k===iTab?'on':''}">${l}</button>`).join('');
   $('iKpis').innerHTML=K.map(([v,l],i)=>`<div class="skpi" style="--c:${PAL[i]};background:color-mix(in srgb,${PAL[i]} 13%,var(--card))"><b>${esc(String(v))}</b><span>${l}</span></div>`).join('');
-  $('iBody').innerHTML=(iTab==='overview'?'<div class="note">ℹ️ <b>Saved</b> is income minus spends. Money you put into an investment through a SIP counts as saved, not spent. Card bills you pay are not counted again.</div>':'')+P.join('');later.forEach(f=>f());
+  $('iBody').innerHTML=(iTab==='overview'?'<div class="note">ℹ️ <b>Saved</b> is income minus spends. Money you put into investments is a transfer, so it counts as saved, not spent. Card bills you pay are not counted again.</div>':'')+P.join('');later.forEach(f=>f());
 }
 $('iRange').onchange=renderInsights;
 
@@ -1688,7 +1726,7 @@ function cardForm(c){
     if(!Number.isInteger(dd)||dd<1||dd>31)return'Enter the payment due date, from 1 to 31.';
     if(!c){c=blankCard(name);S.cards.push(c);c.opening={date:iso(),seq:S.seq,billed:bi,unbilled:un}}
     else if(!was||bi!==b0||un!==u0)c.opening={date:iso(),seq:S.seq,billed:bi,unbilled:un};
-    if(c.name!==name){S.spends.forEach(x=>{if(x.srcId===c.id)x.srcName=name});S.payments.forEach(p=>{if(p.cardId===c.id)p.cardName=name});S.moves.forEach(m=>{if(m.cardId===c.id)m.to=name})}
+    if(c.name!==name){S.spends.forEach(x=>{if(x.srcId===c.id)x.srcName=name});S.payments.forEach(p=>{if(p.cardId===c.id)p.cardName=name});S.moves.forEach(m=>{if(m.cardId===c.id)m.to=name;if(m.fromCardId===c.id)m.from=name})}
     Object.assign(c,{name,limit:lim,stmtDay:sd,dueDay:dd});
   })}
 
@@ -1868,7 +1906,7 @@ function budgetForm(b){
   const used=S.budgets.filter(o=>o!==b).map(o=>o.cat),names=b&&b.cat&&!S.categories.includes(b.cat)?[...S.categories,b.cat]:S.categories;   // a budget keeps its category even if that name left the list
   const cats=[['','All spends together'],...names.map(c=>[c,c])].filter(([c])=>!used.includes(c));
   ask(b?'Edit budget':'Add budget',`<label>For</label><select id="bCat">${opts(cats,b?b.cat:(cats[1]||cats[0]||[''])[0])}</select>
-  <label>Limit per month (₹)</label><input id="bLim" inputmode="decimal" data-amt value="${b?b.limit:''}"><div class="hint">Starts again every month. SIP spends linked to an investment are not counted.</div>`,'Save',()=>{
+  <label>Limit per month (₹)</label><input id="bLim" inputmode="decimal" data-amt value="${b?b.limit:''}"><div class="hint">Starts again every month. Investments are not counted.</div>`,'Save',()=>{
     const cat=$('bCat').value,limit=num($('bLim').value);
     if(!limit)return'Enter a limit above ₹0.';
     if(used.includes(cat))return'There is already a budget for that.';
@@ -2161,7 +2199,7 @@ function invTotals(list){
 function invTxRows(){ // buys and redemptions that moved money show up in the Transactions log
   return S.itx.filter(t=>t.acct&&(t.type==='buy'||t.type==='sell')).map(t=>{
     const h=invOf(t.invId),w=acct(t.acct),a=w?w.name:'Account',n=h?h.name:'Investment',b=t.type==='buy';
-    return{id:t.id,seq:t.seq,date:t.date,type:'invest',amount:b?t.amount+t.fees:t.amount-t.fees,from:b?a:n,to:b?n:a,note:(b?'Invested':'Redeemed')+(t.note?' · '+t.note:'')};
+    return{id:t.id,seq:t.seq,date:t.date,type:'transfer',amount:b?t.amount+t.fees:t.amount-t.fees,from:b?a:n,to:b?n:a,note:(b?'Invested':'Redeemed')+(t.note?' · '+t.note:'')};
   });
 }
 function invAlerts(){
@@ -2225,7 +2263,7 @@ function renderInvest(){
   options('ilType','All entries',Object.entries(ETYPE));
   const hf=$('ilHold').value,tf=$('ilType').value,E=S.itx.filter(t=>(!hf||t.invId===hf)&&(!tf||t.type===tf)).sort((a,z)=>ordT(z,a));
   $('invLog').innerHTML=E.length?`<div class="tablebox"><table><thead><tr><th>Date</th><th>Holding</th><th>Entry</th><th class="r">Units</th><th class="r">Amount</th><th></th></tr></thead><tbody>${E.slice(0,150).map(t=>{const h=invOf(t.invId);
-    return `<tr><td>${nice(t.date)}</td><td>${esc(h?h.name:'Removed')}</td><td>${ETYPE[t.type]}${t.est?' <span class="tag">est.</span>':''}${t.spendId?' <span class="tag">🔁 SIP</span>':''}</td><td class="r">${t.units?qty(t.units):''}</td><td class="r"><b>${inr(t.amount)}</b></td><td class="r"><button class="btn sm" data-ixdel="${t.id}">Delete</button></td></tr>`}).join('')}</tbody></table></div>${E.length>150?'<div class="meta">Showing the latest 150. Export for everything.</div>':''}`:'<div class="empty">No entries yet.</div>';
+    return `<tr><td>${nice(t.date)}</td><td>${esc(h?h.name:'Removed')}</td><td>${ETYPE[t.type]}${t.est?' <span class="tag">est.</span>':''}${t.spendId||t.autoId?' <span class="tag">🔁 SIP</span>':''}</td><td class="r">${t.units?qty(t.units):''}</td><td class="r"><b>${inr(t.amount)}</b></td><td class="r"><button class="btn sm" data-ixdel="${t.id}">Delete</button></td></tr>`}).join('')}</tbody></table></div>${E.length>150?'<div class="meta">Showing the latest 150. Export for everything.</div>':''}`:'<div class="empty">No entries yet.</div>';
   if(live.length){
     $('homeInv').innerHTML=`<div class="row"><b class="val" style="font-size:1.4rem">${inr(T.value)}</b><span class="${upDn(T.gain)}" style="font-weight:700">${sgn(T.gain)}${T.cost>0?' · '+pctS(T.pct):''}</span></div>
       <div class="meta">Invested ${inr(T.cost)}${T.xirr!=null?' · '+(T.xirr*100).toFixed(1)+'% a year':''}</div>${hbars(byCls.map(x=>[x[1],x[2]]).sort((a,z)=>z[1]-a[1]).slice(0,5),'')}${al.slice(0,2).map(x=>`<div class="alert">⚠️ ${x}</div>`).join('')}`;
@@ -2248,7 +2286,7 @@ function drawDetail(){
       ${m==='fd'||m==='rd'?f('Rate',h.rate+'%')+f('Maturity',nice(h.maturity)+'<br><small>'+inr(c.mat)+'</small>'):''}
       ${f('Realized gain',`<span class="${upDn(c.real)}">${sgn(c.real)}</span>`)}${f('Income received',inr(c.inc))}</div>
     <div class="acts" style="margin-top:12px">${c.closed?'':(m==='fd'?'':b('ibuy',m==='units'||m==='rd'?'Invest':'Add money'))+b('isell',m==='fd'||m==='rd'?'Close':m==='units'?'Redeem':'Withdraw')+(m==='units'||m==='value'?b('iupd','Update '+(m==='units'?'price':'value')):'')+b('iinc','Dividend / interest')+(m==='fd'?'':b('iauto','🔁 Auto-invest'))}${b('ihedit','Edit')}${b('ihdel','Remove')}</div>
-    <div class="ilist">${E.map(t=>`<div class="row"><div>${nice(t.date)} · ${ETYPE[t.type]}${t.est?' <span class="tag">est. units</span>':''}${t.spendId?' <span class="tag">🔁</span>':''}<div class="meta">${t.units?qty(t.units)+' units @ '+inr2(t.price||t.amount/t.units)+' ':''}${t.fees?'fees '+inr(t.fees)+' ':''}${esc(t.note||'')}</div></div>
+    <div class="ilist">${E.map(t=>`<div class="row"><div>${nice(t.date)} · ${ETYPE[t.type]}${t.est?' <span class="tag">est. units</span>':''}${t.spendId||t.autoId?' <span class="tag">🔁</span>':''}<div class="meta">${t.units?qty(t.units)+' units @ '+inr2(t.price||t.amount/t.units)+' ':''}${t.fees?'fees '+inr(t.fees)+' ':''}${esc(t.note||'')}</div></div>
       <div style="text-align:right"><b>${inr(t.amount)}</b><div class="acts" style="margin:4px 0 0;justify-content:flex-end">${['buy','sell','open'].includes(t.type)?`<button class="btn sm" data-ixedit="${t.id}">Edit</button>`:''}<button class="btn sm" data-ixdel="${t.id}">Delete</button></div></div></div>`).join('')||'<div class="empty">No entries.</div>'}</div>`;
 }
 function invRemove(id){
@@ -2257,12 +2295,15 @@ function invRemove(id){
   mark();
   S.spends.forEach(x=>{if(x.invId===id)delete x.invId});S.autos.forEach(a=>{if(a.invId===id)a.invId=''});
   S.moves.forEach(m=>{if(m.invId===id)delete m.invId});
+  S.itx.filter(t=>t.invId===id&&t.acct&&(t.type==='buy'||t.type==='sell')).forEach(t=>{const w=acct(t.acct),b=t.type==='buy',n=w?w.name:'Account';   // the money did move: keep it in History
+    S.moves.push({id:t.id,seq:t.seq,type:'transfer',invest:true,date:t.date,note:t.note||'',amount:b?t.amount+t.fees:t.amount-t.fees,from:b?n:h.name,to:b?h.name:n,...(w?(b?{fromId:w.id}:{toId:w.id}):{}),...(t.autoId?{autoId:t.autoId}:{})})});
   S.itx=S.itx.filter(t=>t.invId!==id);S.invs=S.invs.filter(x=>x.id!==id);S.goals.forEach(g=>g.hold=g.hold.filter(x=>x!==id));
   if($('idlg').open)$('idlg').close();commit();toast('Removed',true);
 }
 function invDelEntry(id){
   const t=S.itx.find(x=>x.id===id);if(!t)return;const h=invOf(t.invId);
   if(t.spendId&&S.spends.some(s=>s.id===t.spendId))return alert('This entry was created by a scheduled spend. Delete that spend in the Expense tab to remove both.');
+  if(t.moveId&&t.type==='buy'&&S.moves.some(m=>m.id===t.moveId))return undoTx(t.moveId);
   const w=acct(t.acct),delta=cashOf(t);
   if(delta&&!w)return alert('The account used for this entry was removed, so it cannot be undone.');
   if(delta&&w.balance-delta<0)return alert(`${w.name} has only ${inr(w.balance)} now, so this cannot be taken back out. Correct its balance first.`);
@@ -2290,6 +2331,7 @@ function invEditEntry(id){
     const w=acct(t.acct),d0=cashOf(old),d1=cashOf({...old,...nw});
     if(w&&d1-d0<0&&w.balance+d1-d0<0)return`${w.name} has only ${inr(w.balance)}.`;
     Object.assign(t,nw);if(u&&nw.units!==old.units)t.est=false;if(nw.units>0)t.price=nw.amount/nw.units;
+    const mv=t.type==='buy'&&t.moveId&&S.moves.find(m=>m.id===t.moveId);if(mv){mv.amount=nw.amount+nw.fees;mv.date=nw.date}
     if(u&&invCalc(h).units<-1e-9){Object.assign(t,old);return'That would leave you with negative units.'}
     if(w)w.balance+=d1-d0;
   });
@@ -2325,6 +2367,7 @@ function invForm(h,cls0){
       if(m==='fd'||m==='rd'){const r=dec($('iRate').value);if(!r)return'Enter the interest rate.'}
       if(m==='fd'&&(!$('iMat').value||$('iMat').value<=h.start))return'Maturity must be after the start date.';
       if(m==='rd'&&(parseInt($('iTen').value)||0)<1)return'Enter the tenure in months.';
+      S.moves.forEach(m=>{if(m.invId===h.id){if(m.type==='transfer')m.to=name}});
       Object.assign(h,{name,kind,note});
       if(m==='fd'||m==='rd')h.rate=dec($('iRate').value);
       if(m==='fd'){h.maturity=$('iMat').value;h.comp=$('iComp').value}
@@ -2516,6 +2559,8 @@ const isManual=a=>a.mode==='manual',irregular=a=>!a.every;
 const stepNext=a=>a.every?addMonths(a.next,a.every,a.day):'';
 const perMonth=a=>a.every?a.amount/a.every:0;
 const autoSrc=a=>findSrc(a.srcKind,a.srcId);
+function isInvAuto(a){return a.type==='sip'||a.category===INVCAT}
+const autoPaid=a=>sum(S.spends.filter(x=>x.autoId===a.id),x=>x.amount)+sum(S.moves.filter(x=>x.autoId===a.id),x=>x.amount)+sum(S.itx.filter(x=>x.autoId===a.id&&!x.moveId),x=>x.amount);
 /* Posts one installment on `date`. Returns '' when done, 'DUP' when that month's RD installment is already recorded,
    or the reason it could not be posted. The caller moves `next` on, which is what stops a period being posted twice. */
 function postAuto(a,date,amount=a.amount){
@@ -2527,6 +2572,14 @@ function postAuto(a,date,amount=a.amount){
   const h=a.invId?invOf(a.invId):null,m=h?imode(h):'',link=h&&['units','value','rd'].includes(m)&&!invCalc(h).closed;
   if(link&&m==='rd'&&S.itx.some(t=>t.invId===h.id&&(t.type==='buy'||t.type==='open')&&t.date.slice(0,7)===date.slice(0,7)))return'DUP';
   if(holds(a.srcKind))src.balance-=amount;
+  if(isInvAuto(a)){
+    const w=holds(a.srcKind)?src:null,u=link&&m==='units';
+    const mv=w&&link?null:{id:uid(),seq:++S.seq,type:'transfer',invest:true,amount,date,note:a.name,from:src.name,to:h?h.name:'Investment',autoId:a.id,...(w?{fromId:w.id}:{fromCardId:src.id}),...(link?{invId:h.id}:{})};
+    if(mv)S.moves.push(mv);
+    if(link)addTx(h,{type:'buy',amount,date,note:a.name,autoId:a.id,acct:mv?'':w.id,...(mv?{moveId:mv.id}:{}),units:u&&h.price>0?r4(amount/h.price):0,price:u?h.price||0:0,est:u});
+    a.done++;
+    return'';
+  }
   const sid=uid();
   S.spends.push({id:sid,seq:++S.seq,srcKind:a.srcKind,srcId:a.srcId,srcName:src.name,category:a.category,note:a.name,amount,date,autoId:a.id,autoType:a.type,...(link?{invId:h.id}:{}),...(L?{loanId:L.id}:{})});
   if(link){const u=m==='units';addTx(h,{type:'buy',amount,date,spendId:sid,units:u&&h.price>0?Math.round(amount/h.price*1e4)/1e4:0,price:u?h.price||0:0,est:u})}
@@ -2608,7 +2661,7 @@ function renderAutos(){
   $('autoNote').textContent=per&&mi?`Your scheduled spends use about ${Math.round(per/mi*100)}% of your regular monthly income (${inr(mi)}).`:'';
   const order=a=>autoDone(a)?2:a.paused?1:0;
   $('autos').innerHTML=A.length?[...A].sort((a,z)=>order(a)-order(z)||(a.next||'9').localeCompare(z.next||'9')).map(a=>{
-    const [t,l]=autoStatus(a),src=autoSrc(a),left=a.tenure?Math.max(0,a.tenure-a.done):0,paid=sum(S.spends.filter(x=>x.autoId===a.id),x=>x.amount);
+    const [t,l]=autoStatus(a),src=autoSrc(a),left=a.tenure?Math.max(0,a.tenure-a.done):0,paid=autoPaid(a);
     const st=t?`<span class="badge ${t}">${esc(l)}</span>`:`<span>${esc(l)}</span>`;
     const meta=`${irregular(a)?'Irregular':cap(EVERY[a.every])+' · day '+a.day} · ${isManual(a)?'<b style="color:var(--warn)">manual</b>':'automatic'} · from ${esc(src?src.name:'removed account')}${a.invId&&invOf(a.invId)?' · → '+esc(invOf(a.invId).name):''}${a.loanId&&loanOf(a.loanId)?' · → '+esc(loanOf(a.loanId).name):''}`;
     const prog=a.tenure?`<div class="bar"><span style="width:${Math.min(100,a.done/a.tenure*100)}%"></span></div><div class="meta">${a.done} of ${a.tenure} paid${left?` · ${left} left · ${inr(left*a.amount)} to go`:''}</div>`
@@ -2643,14 +2696,15 @@ function autoForm(a,pre){
   const v={type:'sip',mode:'auto',name:'',amount:'',every:1,next:iso(),done:0,tenure:0,category:ACAT.sip,srcKind:'',srcId:'',invId:'',...(a||pre||{})};
   const sel=a?a.srcKind+':'+a.srcId:'';
   const grp=(l,arr)=>arr.length?`<optgroup label="${l}">${arr.map(([k,n])=>`<option value="${esc(k)}" ${k===sel?'selected':''}>${esc(n)}</option>`).join('')}</optgroup>`:'';
-  const cats=[...new Set([...S.categories,...Object.values(ACAT),v.category])];
+  const cats=[...new Set([...S.categories,...Object.values(ACAT),v.category])].filter(c=>c!==INVCAT);
   const min=a&&a.next&&a.next<iso()?a.next:iso();
   ask(a?'Edit scheduled spend':'Add scheduled spend',`${a&&a.loanId?'<div class="hint" style="margin-top:0">This is the EMI schedule of a loan. The loan works out how many installments are left.</div>':''}<label>Type</label><select id="aType" ${a&&a.loanId?'disabled':''}>${opts(Object.entries(AUTO),v.type)}</select>
   <label>Name</label><input id="aName" value="${esc(v.name)}" placeholder="e.g. Nifty 50 SIP, Home loan EMI">
   <label>Amount per debit (₹)</label><input id="aAmt" inputmode="decimal" data-amt value="${v.amount||''}">
   <label>Debit from</label><select id="aSrc">${grp('Bank accounts',S.banks.map(b=>['bank:'+b.id,`${b.name} (${inr(b.balance)})`]))}${grp('Credit cards',S.cards.filter(c=>ready(c)||(a&&a.srcId===c.id)).map(c=>['card:'+c.id,c.name]))}${grp('Physical cash',S.cash.map(b=>['cash:'+b.id,`${b.name} (${inr(b.balance)})`]))}</select>
   <div id="aInvBox" ${v.type==='sip'?'':'hidden'}><label>Invest into (optional)</label><select id="aInv">${opts([['','Not linked'],...S.invs.filter(h=>(['units','value','rd'].includes(imode(h))&&!invCalc(h).closed)||h.id===v.invId).map(h=>[h.id,h.name])],v.invId)}</select><div class="hint">Each debit also adds to this holding. Units are estimated at the last price; fix them from your statement.</div></div>
-  <label>Category</label><select id="aCat">${cats.map(c=>`<option ${c===v.category?'selected':''}>${esc(c)}</option>`).join('')}</select>
+  <div id="aCatBox" ${v.type==='sip'?'hidden':''}><label>Category</label><select id="aCat">${cats.map(c=>`<option ${c===v.category?'selected':''}>${esc(c)}</option>`).join('')}</select></div>
+  <div class="hint" id="aSipHint" ${v.type==='sip'?'':'hidden'}>A SIP is a transfer to your investment. It shows in History, not in the Expense log.</div>
   <label>Repeats</label><select id="aEvery">${opts([...Object.entries(EVERY).map(([k,l])=>[k,cap(l)]),[0,'Irregular, no fixed date']],v.every)}</select>
   <label>How it is posted</label><select id="aMode">${opts([['auto','Automatic: posts itself on the date'],['manual','Manual: I post it with one tap']],v.mode)}</select>
   <div class="hint" id="aModeHint"></div>
@@ -2660,7 +2714,7 @@ function autoForm(a,pre){
   <label>Installments already paid</label><input id="aDone" type="number" min="0" inputmode="numeric" value="${v.done||0}">
   <div class="hint" id="aHint"></div>`,a?'Save':'Add scheduled spend',()=>{
     const type=$('aType').value,name=$('aName').value.trim(),amount=num($('aAmt').value),sv=$('aSrc').value,every=+$('aEvery').value,next=every?$('aNext').value:'',mode=every?$('aMode').value:'manual',
-      ten=Math.max(0,parseInt($('aTen').value)||0),done=Math.max(0,parseInt($('aDone').value)||0),cat=$('aCat').value;
+      ten=Math.max(0,parseInt($('aTen').value)||0),done=Math.max(0,parseInt($('aDone').value)||0),cat=type==='sip'?INVCAT:$('aCat').value;
     if(!name)return'Enter a name.';
     if(S.autos.some(o=>o!==a&&o.name.toLowerCase()===name.toLowerCase()))return'That name is already used.';
     if(!amount&&every)return'Enter an amount above ₹0.';
@@ -2672,7 +2726,7 @@ function autoForm(a,pre){
     if(a&&a.name!==name)S.spends.forEach(x=>{if(x.autoId===a.id&&x.note===a.name)x.note=name});
     Object.assign(o,{type,mode,name,amount,srcKind:kind,srcId:id,category:cat,every,next,day:every?+next.slice(8):0,tenure:ten,done,invId:type==='sip'?$('aInv').value:''});
     if(a)S.spends.forEach(x=>{if(x.autoId===a.id)x.autoType=type});
-    if(!S.categories.some(c=>c.toLowerCase()===cat.toLowerCase()))S.categories.push(cat);
+    if(cat!==INVCAT&&!S.categories.some(c=>c.toLowerCase()===cat.toLowerCase()))S.categories.push(cat);
     if(!a)S.autos.push(o);
     toast(a?'Schedule saved':'Schedule added');
   });
@@ -2680,7 +2734,7 @@ function autoForm(a,pre){
     $('aHint').textContent=t?(d>=t?'All installments are paid.':`${t-d} installment${t-d>1?'s':''} left${m?' · '+inr((t-d)*m)+' still to pay':''}`):'Continues until you pause or remove it.'};
   ['aTen','aDone','aAmt'].forEach(k=>$(k).oninput=hint);hint();
   let last=v.type;
-  $('aType').onchange=()=>{const t=$('aType').value;if($('aCat').value===ACAT[last])$('aCat').value=ACAT[t];last=t;$('aInvBox').hidden=t!=='sip'};
+  $('aType').onchange=()=>{const t=$('aType').value;if(t!=='sip'&&(last==='sip'||$('aCat').value===ACAT[last]))$('aCat').value=ACAT[t];last=t;$('aInvBox').hidden=$('aSipHint').hidden=t!=='sip';$('aCatBox').hidden=t==='sip'};
   $('aInv').onchange=()=>{const h=invOf($('aInv').value);if(h&&!$('aName').value.trim())$('aName').value=h.name+' SIP'};
   const sync=()=>{const irr=+$('aEvery').value===0;if(irr)$('aMode').value='manual';$('aMode').disabled=irr;$('aNextBox').hidden=irr;
     $('aModeHint').textContent=irr?'Irregular schedules are always posted by tap, from Home or the Expense tab.':$('aMode').value==='manual'?'It shows on Home when due, and you post it with one tap.':'Posted automatically once per cycle when the date arrives (the app must be opened that day or later).'};
@@ -2836,7 +2890,7 @@ function restore(text){
     const x=migrate(JSON.parse(text));
     const id=v=>typeof v==='string'&&/^\w*$/.test(v), dt=v=>/^\d{4}-\d\d-\d\d$/.test(v), n=v=>Number.isFinite(v), s=v=>typeof v==='string';
     if(!(n(x.seq)&&x.incomes.every(i=>id(i.id)&&s(i.name)&&n(i.amount)&&id(i.toId)&&s(i.lastCredited))
-      &&x.moves.every(m=>id(m.id)&&['transfer','income','refund'].includes(m.type)&&n(m.amount)&&n(m.seq)&&dt(m.date)&&s(m.from)&&s(m.to)&&s(m.note)&&['fromId','toId','cardId','incomeId'].every(k=>m[k]===undefined||id(m[k])))&&x.banks.every(b=>id(b.id)&&s(b.name)&&n(b.balance))
+      &&x.moves.every(m=>id(m.id)&&['transfer','income','refund'].includes(m.type)&&n(m.amount)&&n(m.seq)&&dt(m.date)&&s(m.from)&&s(m.to)&&s(m.note)&&['fromId','toId','cardId','fromCardId','incomeId'].every(k=>m[k]===undefined||id(m[k])))&&x.banks.every(b=>id(b.id)&&s(b.name)&&n(b.balance))
       &&x.cards.every(c=>id(c.id)&&s(c.name)&&n(c.limit)&&n(c.stmtDay)&&n(c.dueDay)&&dt(c.opening.date)&&n(c.opening.seq)&&n(c.opening.billed)&&n(c.opening.unbilled))
       &&x.spends.every(p=>id(p.id)&&id(p.srcId)&&['bank','card','cash','other'].includes(p.srcKind)&&s(p.srcName)&&s(p.category)&&s(p.note)&&n(p.amount)&&n(p.seq)&&dt(p.date))
       &&x.payments.every(p=>id(p.id)&&n(p.amount)&&n(p.seq)&&dt(p.date)&&(p.dueDate===''||dt(p.dueDate)))
@@ -3267,7 +3321,7 @@ function userManual(first){
     <li><b>Income:</b> log salary and other credits. Regular income posts with one tap.</li>
     <li><b>Expense:</b> log spends from a bank, card or cash, set monthly budgets, schedule EMIs, SIPs and bills.</li>
     <li><b>Invest:</b> mutual funds, stocks, FDs and gold with gains and returns. Mutual fund NAVs refresh daily.</li>
-    <li><b>History:</b> every payment, transfer and refund in one list.</li>
+    <li><b>History:</b> every payment, transfer (including money moved into investments) and refund in one list.</li>
     <li><b>Insights:</b> charts for income, spends, savings, cards and investments.</li>
     <li><b>Quick add:</b> the “+ Add spend” button at the top logs a spend in seconds.</li>
     <li><b>Customise (☰):</b> switch tabs on or off, reorder them, hide sections, or run Guided setup again.</li>
